@@ -18,9 +18,8 @@ interface Entity {
 }
 
 const COLORS = {
-  bg: '#0a0a0a',
-  city: '#3b82f6',
-  turret: '#10b981',
+  bg: 'transparent',
+  turret: '#eab308',
   enemy: '#ef4444',
   interceptor: '#ffffff',
   explosion: '#f59e0b',
@@ -28,8 +27,29 @@ const COLORS = {
   enemyTrail: 'rgba(239, 68, 68, 0.2)',
 };
 
-const TURRET_COUNT = 10;
-const INITIAL_AMMO = Array(TURRET_COUNT).fill(50).map((v, i) => (i === 4 || i === 5 ? 100 : 50));
+const TURRET_COUNT = 8;
+const INITIAL_AMMO = Array(TURRET_COUNT).fill(50).map((v, i) => (i === 3 || i === 4 ? 100 : 50));
+const CARD_INTERVAL = 30000; // 30 seconds in ms
+
+// --- Audio Helpers ---
+const playExplosionSound = () => {
+  const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+  const oscillator = ctx.createOscillator();
+  const gain = ctx.createGain();
+  
+  oscillator.type = 'sawtooth';
+  oscillator.frequency.setValueAtTime(100, ctx.currentTime);
+  oscillator.frequency.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.5);
+  
+  gain.gain.setValueAtTime(0.1, ctx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.5);
+  
+  oscillator.connect(gain);
+  gain.connect(ctx.destination);
+  
+  oscillator.start();
+  oscillator.stop(ctx.currentTime + 0.5);
+};
 
 // --- Game Classes ---
 
@@ -47,7 +67,7 @@ class EnemyRocket implements Entity {
     this.start = { x: Math.random() * width, y: 0 };
     this.end = { x: targetX, y: height - 40 };
     this.pos = { ...this.start };
-    this.speed = (0.0002 + Math.random() * 0.0003) / 4; // progress per ms
+    this.speed = (0.0002 + Math.random() * 0.0003) / 2; // progress per ms (doubled from /4)
   }
 
   update(delta: number): boolean {
@@ -70,37 +90,37 @@ class EnemyRocket implements Entity {
 
     // Rocket Body
     ctx.fillStyle = '#444';
-    ctx.fillRect(-3, -15, 6, 25);
+    ctx.fillRect(-6, -30, 12, 50);
     
     // Nose cone
     ctx.fillStyle = COLORS.enemy;
     ctx.beginPath();
-    ctx.moveTo(-3, -15);
-    ctx.lineTo(3, -15);
-    ctx.lineTo(0, -25);
+    ctx.moveTo(-6, -30);
+    ctx.lineTo(6, -30);
+    ctx.lineTo(0, -50);
     ctx.fill();
 
     // Fins
     ctx.fillStyle = '#222';
     ctx.beginPath();
-    ctx.moveTo(-3, 5);
-    ctx.lineTo(-8, 12);
-    ctx.lineTo(-3, 10);
+    ctx.moveTo(-6, 10);
+    ctx.lineTo(-16, 24);
+    ctx.lineTo(-6, 20);
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(3, 5);
-    ctx.lineTo(8, 12);
-    ctx.lineTo(3, 10);
+    ctx.moveTo(6, 10);
+    ctx.lineTo(16, 24);
+    ctx.lineTo(6, 20);
     ctx.fill();
 
     // Engine Glow
-    const glow = Math.random() * 5 + 5;
-    const gradient = ctx.createRadialGradient(0, 10, 0, 0, 10, glow);
+    const glow = Math.random() * 10 + 10;
+    const gradient = ctx.createRadialGradient(0, 20, 0, 0, 20, glow);
     gradient.addColorStop(0, '#ff4400');
     gradient.addColorStop(1, 'transparent');
     ctx.fillStyle = gradient;
     ctx.beginPath();
-    ctx.arc(0, 10, glow, 0, Math.PI * 2);
+    ctx.arc(0, 20, glow, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.restore();
@@ -231,8 +251,8 @@ class Explosion implements Entity {
   id: string;
   pos: Point;
   radius: number = 0;
-  maxRadius: number = 40;
-  growthSpeed: number = 0.08; // radius per ms
+  maxRadius: number = 100;
+  growthSpeed: number = 0.2; // radius per ms
   life: number = 1; // 1 to 0
   isFading: boolean = false;
 
@@ -248,23 +268,37 @@ class Explosion implements Entity {
         this.isFading = true;
       }
     } else {
-      this.life -= 0.002 * delta;
+      this.life -= 0.003 * delta;
     }
     return this.life > 0;
   }
 
   draw(ctx: CanvasRenderingContext2D) {
-    ctx.beginPath();
+    ctx.save();
     const alpha = this.life;
-    ctx.fillStyle = `rgba(245, 158, 11, ${alpha * 0.6})`;
+    
+    // Outer glow
+    const grad = ctx.createRadialGradient(this.pos.x, this.pos.y, 0, this.pos.x, this.pos.y, this.radius);
+    grad.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
+    grad.addColorStop(0.2, `rgba(255, 200, 50, ${alpha * 0.8})`);
+    grad.addColorStop(0.5, `rgba(245, 158, 11, ${alpha * 0.4})`);
+    grad.addColorStop(1, 'transparent');
+    
+    ctx.fillStyle = grad;
+    ctx.beginPath();
     ctx.arc(this.pos.x, this.pos.y, this.radius, 0, Math.PI * 2);
     ctx.fill();
     
-    ctx.beginPath();
-    ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
-    ctx.lineWidth = 2;
-    ctx.arc(this.pos.x, this.pos.y, this.radius, 0, Math.PI * 2);
-    ctx.stroke();
+    // Shockwave ring
+    if (!this.isFading) {
+      ctx.beginPath();
+      ctx.strokeStyle = `rgba(255, 255, 255, ${alpha * 0.5})`;
+      ctx.lineWidth = 4;
+      ctx.arc(this.pos.x, this.pos.y, this.radius * 0.8, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    
+    ctx.restore();
   }
 }
 
@@ -280,22 +314,24 @@ export default function App() {
   const [difficulty, setDifficulty] = useState<1 | 2 | 3>(1);
   const [defenseCards, setDefenseCards] = useState(0);
   const [cardTimer, setCardTimer] = useState(0);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   
-  const winScore = difficulty === 1 ? 100 : difficulty === 2 ? 150 : 200;
-  const CARD_INTERVAL = 100000; // 100 seconds in ms
+  const winScore = 150;
+  const speedMultiplier = difficulty === 1 ? 1 : difficulty === 2 ? 1.5 : 2;
+  const spawnMultiplier = difficulty === 3 ? 1.5 : 1;
 
   // Game entities refs to avoid React re-renders for every frame
   const entitiesRef = useRef<{
     enemies: EnemyRocket[];
     interceptors: Interceptor[];
     explosions: Explosion[];
-    cities: { x: number; active: boolean }[];
     turrets: { x: number; active: boolean; id: number }[];
   }>({
     enemies: [],
     interceptors: [],
     explosions: [],
-    cities: [],
     turrets: [],
   });
 
@@ -315,11 +351,14 @@ export default function App() {
       controls: '点击屏幕发射拦截导弹',
       menu: '返回主菜单',
       difficulty: '选择难度',
-      d1: '难度 1 (100分)',
-      d2: '难度 2 (150分)',
-      d3: '难度 3 (200分)',
+      d1: '简单 (150分)',
+      d2: '适中 (150分)',
+      d3: '困难 (150分)',
       defenseCard: '防御卡',
       useCard: '使用防御卡 (修复炮台)',
+      exit: '退出游戏',
+      resume: '继续游戏',
+      quitConfirm: '确定要退出吗？',
       left: '左翼',
       middle: '中枢',
       right: '右翼',
@@ -330,11 +369,14 @@ export default function App() {
       restart: 'Play Again',
       menu: 'Main Menu',
       difficulty: 'Select Difficulty',
-      d1: 'Level 1 (100pts)',
-      d2: 'Level 2 (150pts)',
-      d3: 'Level 3 (200pts)',
+      d1: 'Simple (150pts)',
+      d2: 'Moderate (150pts)',
+      d3: 'Hard (150pts)',
       defenseCard: 'Defense Card',
       useCard: 'Use Defense Card (Repair Turret)',
+      exit: 'Exit Game',
+      resume: 'Resume',
+      quitConfirm: 'Are you sure you want to quit?',
       win: 'Mission Success!',
       lose: 'Defense Breached...',
       score: 'Score',
@@ -358,14 +400,6 @@ export default function App() {
       enemies: [],
       interceptors: [],
       explosions: [],
-      cities: [
-        { x: w * 0.15, active: true },
-        { x: w * 0.25, active: true },
-        { x: w * 0.4, active: true },
-        { x: w * 0.6, active: true },
-        { x: w * 0.75, active: true },
-        { x: w * 0.85, active: true },
-      ],
       turrets: Array.from({ length: TURRET_COUNT }, (_, i) => ({
         x: (canvas.width / (TURRET_COUNT - 1)) * i,
         active: true,
@@ -375,6 +409,7 @@ export default function App() {
     setScore(0);
     setAmmo(INITIAL_AMMO);
     setGameState('playing');
+    setIsPaused(false);
     setDefenseCards(0);
     setCardTimer(0);
     lastTimeRef.current = performance.now();
@@ -397,6 +432,11 @@ export default function App() {
   };
 
   const handleCanvasClick = (e: React.MouseEvent | React.TouchEvent) => {
+    // Try to play music on first interaction if not playing
+    if (audioRef.current && !isMuted) {
+      audioRef.current.play().catch(() => {});
+    }
+
     if (gameState !== 'playing') return;
 
     const canvas = canvasRef.current;
@@ -462,7 +502,7 @@ export default function App() {
       const delta = time - lastTimeRef.current;
       lastTimeRef.current = time;
 
-      if (gameState === 'playing') {
+      if (gameState === 'playing' && !isPaused) {
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.fillStyle = COLORS.bg;
@@ -479,17 +519,18 @@ export default function App() {
             return next;
           });
 
-          const spawnRate = Math.max(2000 - score * 5, 500);
+          const baseSpawnRate = Math.max(2000 - score * 5, 500);
+          const spawnRate = baseSpawnRate / spawnMultiplier;
+          
           if (spawnTimerRef.current > spawnRate) {
             spawnTimerRef.current = 0;
-            // Target a random city or turret
-            const targets = [
-              ...entitiesRef.current.cities.filter(c => c.active),
-              ...entitiesRef.current.turrets.filter(t => t.active)
-            ];
+            // Target a random turret
+            const targets = entitiesRef.current.turrets.filter(t => t.active);
             if (targets.length > 0) {
               const target = targets[Math.floor(Math.random() * targets.length)];
-              entitiesRef.current.enemies.push(new EnemyRocket(canvas.width, canvas.height, target.x));
+              const rocket = new EnemyRocket(canvas.width, canvas.height, target.x);
+              rocket.speed *= speedMultiplier;
+              entitiesRef.current.enemies.push(rocket);
             }
           }
 
@@ -521,8 +562,11 @@ export default function App() {
             entitiesRef.current.explosions.forEach(exp => {
               const dist = Math.sqrt(Math.pow(enemy.pos.x - exp.pos.x, 2) + Math.pow(enemy.pos.y - exp.pos.y, 2));
               if (dist < exp.radius) {
-                enemy.isDestroyed = true;
-                setScore(s => s + 5);
+                if (!enemy.isDestroyed) {
+                  enemy.isDestroyed = true;
+                  setScore(s => s + 5);
+                  playExplosionSound();
+                }
               }
             });
 
@@ -533,6 +577,7 @@ export default function App() {
                 if (!enemy.isDestroyed) {
                   enemy.isDestroyed = true;
                   setScore(s => s + 5);
+                  playExplosionSound();
                   // Create explosion at impact point
                   entitiesRef.current.explosions.push(new Explosion({ ...enemy.pos }));
                 }
@@ -540,21 +585,15 @@ export default function App() {
             });
 
             if (!active && !enemy.isDestroyed) {
-              // Hit ground - check for city/turret damage
+              // Hit ground - check for turret damage
               let hit = false;
-              entitiesRef.current.cities.forEach(c => {
-                if (c.active && Math.abs(c.x - enemy.pos.x) < 30) {
-                  c.active = false;
-                  hit = true;
-                }
-              });
               entitiesRef.current.turrets.forEach(t => {
-                if (t.active && Math.abs(t.x - enemy.pos.x) < 30) {
+                if (t.active && Math.abs(t.x - enemy.pos.x) < 40) {
                   t.active = false;
                   hit = true;
                 }
               });
-              if (hit) setShake(10);
+              if (hit) setShake(20);
               entitiesRef.current.explosions.push(new Explosion(enemy.pos));
             }
 
@@ -565,19 +604,8 @@ export default function App() {
           if (shake > 0) ctx.restore();
 
           // Draw Ground
-          ctx.fillStyle = '#1a1a1a';
+          ctx.fillStyle = 'rgba(26, 26, 26, 0.8)';
           ctx.fillRect(0, canvas.height - 20, canvas.width, 20);
-
-          // Draw Cities
-          entitiesRef.current.cities.forEach(c => {
-            if (c.active) {
-              ctx.fillStyle = COLORS.city;
-              ctx.fillRect(c.x - 15, canvas.height - 35, 30, 15);
-              ctx.fillStyle = '#60a5fa';
-              ctx.fillRect(c.x - 10, canvas.height - 45, 8, 10);
-              ctx.fillRect(c.x + 2, canvas.height - 40, 8, 5);
-            }
-          });
 
           // Draw Turrets
           entitiesRef.current.turrets.forEach(t => {
@@ -585,35 +613,42 @@ export default function App() {
               ctx.save();
               ctx.translate(t.x, canvas.height - 20);
               
-              // Base
-              ctx.fillStyle = '#333';
+              // Turret Base (Battleship style) - Yellow theme
+              ctx.fillStyle = '#eab308';
               ctx.beginPath();
-              ctx.arc(0, 0, 25, Math.PI, 0);
+              ctx.ellipse(0, 0, 35, 20, 0, 0, Math.PI * 2);
               ctx.fill();
-              
-              // Dome
-              ctx.fillStyle = COLORS.turret;
-              ctx.beginPath();
-              ctx.arc(0, -5, 15, Math.PI, 0);
-              ctx.fill();
-
-              // Launcher details
-              ctx.strokeStyle = '#065f46';
+              ctx.strokeStyle = '#854d0e';
               ctx.lineWidth = 2;
-              ctx.beginPath();
-              ctx.moveTo(-10, -5);
-              ctx.lineTo(10, -5);
               ctx.stroke();
+              
+              // Rotating Turret Body
+              ctx.fillStyle = '#facc15';
+              ctx.beginPath();
+              ctx.roundRect(-20, -15, 40, 25, 5);
+              ctx.fill();
+              ctx.stroke();
+
+              // Triple Barrels
+              ctx.fillStyle = '#ca8a04';
+              const barrelLength = 30;
+              const barrelWidth = 6;
+              const spacing = 10;
+              
+              // Center Barrel
+              ctx.fillRect(-barrelWidth/2, -35, barrelWidth, barrelLength);
+              // Left Barrel
+              ctx.fillRect(-barrelWidth/2 - spacing, -32, barrelWidth, barrelLength);
+              // Right Barrel
+              ctx.fillRect(-barrelWidth/2 + spacing, -32, barrelWidth, barrelLength);
+
+              // Barrel details
+              ctx.fillStyle = '#854d0e';
+              ctx.fillRect(-barrelWidth/2, -35, barrelWidth, 5);
+              ctx.fillRect(-barrelWidth/2 - spacing, -32, barrelWidth, 5);
+              ctx.fillRect(-barrelWidth/2 + spacing, -32, barrelWidth, 5);
 
               ctx.restore();
-            } else {
-              // Destroyed Turret
-              ctx.fillStyle = '#111';
-              ctx.beginPath();
-              ctx.arc(t.x, canvas.height - 20, 20, Math.PI, 0);
-              ctx.fill();
-              ctx.strokeStyle = '#333';
-              ctx.stroke();
             }
           });
 
@@ -635,10 +670,22 @@ export default function App() {
       cancelAnimationFrame(animationFrameId);
       window.removeEventListener('resize', resize);
     };
-  }, [gameState, score, ammo]);
+  }, [gameState, score, ammo, isPaused]);
 
   return (
-    <div className="relative w-full h-screen bg-black overflow-hidden font-sans text-white select-none">
+    <div 
+      className="relative w-full h-screen bg-black overflow-hidden font-sans text-white select-none"
+      style={{
+        backgroundImage: 'url("https://images.unsplash.com/photo-1462331940025-496dfbfc7564?auto=format&fit=crop&w=1920&q=80")',
+        backgroundSize: 'cover',
+        backgroundPosition: 'center'
+      }}
+      onClick={() => {
+        if (audioRef.current && !isMuted) {
+          audioRef.current.play().catch(() => {});
+        }
+      }}
+    >
       {/* Background Stars */}
       <div className="absolute inset-0 pointer-events-none opacity-20">
         {[...Array(50)].map((_, i) => (
@@ -662,6 +709,14 @@ export default function App() {
         onTouchStart={handleCanvasClick}
       />
 
+      <audio
+        ref={audioRef}
+        src="https://upload.wikimedia.org/wikipedia/commons/4/4c/Mars%2C_the_Bringer_of_War.ogg"
+        loop
+        muted={isMuted}
+        crossOrigin="anonymous"
+      />
+
       {/* HUD */}
       <div className="absolute top-0 left-0 w-full p-4 flex justify-between items-start pointer-events-none">
         <div className="flex flex-col gap-2">
@@ -678,7 +733,7 @@ export default function App() {
                 initial={{ scale: 0, x: -20 }}
                 animate={{ scale: 1, x: 0 }}
                 onClick={useDefenseCard}
-                className="pointer-events-auto bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-xl flex items-center gap-2 shadow-lg shadow-blue-500/20 border border-blue-400/30 font-bold text-sm"
+                className="pointer-events-auto bg-yellow-600 hover:bg-yellow-500 text-white px-4 py-2 rounded-xl flex items-center gap-2 shadow-lg shadow-yellow-500/20 border border-yellow-400/30 font-bold text-sm"
               >
                 <Shield className="w-4 h-4" />
                 {t.useCard} ({defenseCards})
@@ -689,7 +744,7 @@ export default function App() {
               <div className="bg-black/50 backdrop-blur-md border border-white/10 px-3 py-1 rounded-lg flex items-center gap-2">
                 <div className="w-24 h-1.5 bg-white/10 rounded-full overflow-hidden">
                   <div 
-                    className="h-full bg-blue-400 transition-all duration-100" 
+                    className="h-full bg-yellow-400 transition-all duration-100" 
                     style={{ width: `${(cardTimer / CARD_INTERVAL) * 100}%` }}
                   />
                 </div>
@@ -709,13 +764,74 @@ export default function App() {
           </div>
         </div>
 
-        <button 
-          onClick={() => setLanguage(l => l === 'zh' ? 'en' : 'zh')}
-          className="pointer-events-auto bg-white/10 hover:bg-white/20 px-3 py-1 rounded-full text-xs transition-colors border border-white/10"
-        >
-          {language === 'zh' ? 'English' : '中文'}
-        </button>
+        <div className="flex gap-2 pointer-events-auto">
+          {gameState === 'playing' && (
+            <button 
+              onClick={() => setIsPaused(true)}
+              className="bg-red-500/20 hover:bg-red-500/40 px-3 py-1 rounded-full text-xs transition-colors border border-red-500/30 flex items-center gap-2 font-bold"
+            >
+              {t.exit}
+            </button>
+          )}
+          <button 
+            onClick={() => {
+              setIsMuted(!isMuted);
+              if (audioRef.current) {
+                if (isMuted) audioRef.current.play().catch(() => {});
+                else audioRef.current.pause();
+              }
+            }}
+            className="bg-white/10 hover:bg-white/20 px-3 py-1 rounded-full text-xs transition-colors border border-white/10 flex items-center gap-2"
+          >
+            {isMuted ? '🔇' : '🔊'}
+          </button>
+          <button 
+            onClick={() => setLanguage(l => l === 'zh' ? 'en' : 'zh')}
+            className="bg-white/10 hover:bg-white/20 px-3 py-1 rounded-full text-xs transition-colors border border-white/10"
+          >
+            {language === 'zh' ? 'English' : '中文'}
+          </button>
+        </div>
       </div>
+
+      {/* Pause/Exit Overlay */}
+      <AnimatePresence>
+        {isPaused && (
+          <motion.div 
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="absolute inset-0 bg-black/60 backdrop-blur-md flex items-center justify-center p-6 z-50"
+          >
+            <motion.div 
+              initial={{ scale: 0.9, y: 20 }}
+              animate={{ scale: 1, y: 0 }}
+              className="max-w-xs w-full bg-zinc-900 border border-white/10 rounded-3xl p-8 text-center shadow-2xl"
+            >
+              <h2 className="text-2xl font-black tracking-tighter mb-6 uppercase italic">
+                {t.quitConfirm}
+              </h2>
+              <div className="flex flex-col gap-3">
+                <button 
+                  onClick={() => setIsPaused(false)}
+                  className="w-full bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-4 rounded-2xl transition-all transform hover:scale-[1.02] active:scale-[0.98]"
+                >
+                  {t.resume}
+                </button>
+                <button 
+                  onClick={() => {
+                    setIsPaused(false);
+                    setGameState('menu');
+                  }}
+                  className="w-full bg-zinc-800 hover:bg-zinc-700 text-white font-bold py-4 rounded-2xl transition-all transform hover:scale-[1.02] active:scale-[0.98]"
+                >
+                  {t.menu}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Overlays */}
       <AnimatePresence>
@@ -766,7 +882,9 @@ export default function App() {
                     <span className="text-xs opacity-50">{t.controls}</span>
                   </p>
                   <button 
-                    onClick={initGame}
+                    onClick={() => {
+                      initGame();
+                    }}
                     className="w-full bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-4 rounded-2xl transition-all transform hover:scale-[1.02] active:scale-[0.98] flex items-center justify-center gap-2"
                   >
                     <Target className="w-5 h-5" />
